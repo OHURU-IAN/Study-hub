@@ -35,8 +35,14 @@ Messages are routed by room. `broadcast()` sends only to clients that joined tha
 
 ```bash
 npm install
-npm start          # http://localhost:3000  (set PORT to change)
+ADMIN_TOKEN="$(openssl rand -hex 32)" npm start   # http://localhost:3000  (set PORT to change)
+npm test           # unit tests for validation, auth and rate limiting
 ```
+
+| Variable | Purpose |
+| --- | --- |
+| `ADMIN_TOKEN` | Secret the admin page sends as `Authorization: Bearer <token>` to change live settings. If it is not set, `POST /api/live/update` answers `503` and the live controls stay off. |
+| `PORT` | Port to listen on (default `3000`). |
 
 | Page | Path |
 | --- | --- |
@@ -56,14 +62,15 @@ npm start          # http://localhost:3000  (set PORT to change)
 
 This is a prototype. These are deliberate gaps, listed so they can be tracked:
 
-- `/admin.html` and `POST /api/live/update` have **no authentication** yet.
-- Chat history is in memory and is lost on restart. Usernames are self-declared.
+- The admin endpoint is protected by one shared token (`ADMIN_TOKEN`), not per-user accounts. Stream URLs must be `http(s)`.
+- Chat history is in memory and is lost on restart. Usernames are self-declared, but fixed for the socket at join time, and a socket can post only to the room it joined.
+- Chat is limited to 5 messages per 5 seconds per connection, 1,000 characters per message and 16 KB per frame. There are no moderation tools yet.
 - Content storage is JSON on disk rather than a database.
 
 ## Roadmap
 
 - Accounts and roles (admin, presenter, moderator, member), with auth on the admin endpoints
 - Persist chat and content in PostgreSQL
-- Rate limiting and moderation tools for chat
+- Moderation tools for chat
 - RTMP ingest from OBS with HLS output for native "Go Live"
-- Automated tests for the WebSocket protocol and REST endpoints
+- Integration tests for the WebSocket protocol and REST endpoints

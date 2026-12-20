@@ -5,13 +5,17 @@ const API = {
     if(!r.ok) throw new Error(`GET ${path} failed (${r.status})`);
     return r.json();
   },
-  async postJSON(path, body){
+  async postJSON(path, body, extraHeaders = {}){
     const r = await fetch(path, {
       method:"POST",
-      headers:{'Content-Type':'application/json','Accept':'application/json'},
+      headers:{'Content-Type':'application/json','Accept':'application/json', ...extraHeaders},
       body: JSON.stringify(body ?? {})
     });
-    if(!r.ok) throw new Error(`POST ${path} failed (${r.status})`);
+    if(!r.ok){
+      let detail = "";
+      try{ detail = (await r.json()).error || ""; }catch(e){}
+      throw new Error(detail || `POST ${path} failed (${r.status})`);
+    }
     return r.json();
   }
 };

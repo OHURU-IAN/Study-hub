@@ -57,6 +57,9 @@
       <div class="sep"></div>
       <div class="small">Stream URL (choose one):</div>
       <div class="sep"></div>
+      <div class="row" style="flex-wrap:wrap; margin-bottom:10px">
+        <input class="input" id="adminToken" type="password" autocomplete="current-password" placeholder="Admin token (ADMIN_TOKEN on the server)" style="flex:1; min-width:280px" />
+      </div>
       <div class="row" style="flex-wrap:wrap">
         <input class="input" id="hlsUrl" placeholder="HLS URL (ends with .m3u8)" style="flex:1; min-width:280px" />
       </div>
@@ -101,9 +104,21 @@ document.addEventListener("DOMContentLoaded", async ()=>{
       hlsUrl: qs("#hlsUrl").value.trim(),
       embedUrl: qs("#embedUrl").value.trim()
     };
-    const r = await API.postJSON("/api/live/update", payload);
-    qs("#status").textContent = "Saved.";
+    const token = qs("#adminToken").value.trim();
+    if(!token){
+      qs("#status").textContent = "Enter the admin token first.";
+      return;
+    }
+    try{
+      await API.postJSON("/api/live/update", payload, {Authorization: `Bearer ${token}`});
+      sessionStorage.setItem("admin_token", token);
+      qs("#status").textContent = "Saved.";
+    }catch(e){
+      qs("#status").textContent = `Not saved: ${e.message}`;
+    }
   }
+
+  qs("#adminToken").value = sessionStorage.getItem("admin_token") || "";
 
   qs("#save").addEventListener("click", saveLive);
   qs("#load").addEventListener("click", loadLive);

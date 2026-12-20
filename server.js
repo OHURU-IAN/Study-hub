@@ -4,12 +4,20 @@ import { WebSocketServer } from "ws";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+import {
+  isAdminRequest, parseLiveUpdate, cleanRoom, cleanUser, cleanText, allowMessage
+} from "./lib/security.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-app.use(express.json({limit:"2mb"}));
+app.use(express.json({limit:"16kb"}));
+
+const ADMIN_TOKEN = process.env.ADMIN_TOKEN || "";
+if(!ADMIN_TOKEN){
+  console.warn("ADMIN_TOKEN is not set: live-stream admin controls are disabled.");
+}
 
 const PUBLIC_DIR = path.join(__dirname, "public");
 const DATA_PATH = path.join(__dirname, "data", "courses.json");
@@ -44,16 +52,19 @@ app.get("/api/live/status", (req,res)=>{
 });
 
 app.post("/api/live/update", (req,res)=>{
-  const s = readLive();
-  const next = {
-    isLive: !!req.body.isLive,
-    title: String(req.body.title || ""),
-    hlsUrl: String(req.body.hlsUrl || ""),
-    embedUrl: String(req.body.embedUrl || "")
-  };
-  writeLive(next);
+  if(!ADMIN_TOKEN){
+    return res.status(503).json({ok:false, error:"Admin controls are disabled: set ADMIN_TOKEN on the server"});
+  }
+  if(!isAdminRequest(req.get("authorization"), ADMIN_TOKEN)){
+    return res.status(401).json({ok:false, error:"Invalid admin token"});
+  }
+  const parsed = parseLiveUpdate(req.body);
+  if(parsed.error){
+    return res.status(400).json({ok:false, error: parsed.error});
+  }
+  writeLive(parsed.value);
   // Broadcast to connected clients
-  broadcast({type:"live_status", ...next});
+  broadcast({type:"live_status", ...parsed.value});
   res.json({ok:true});
 });
 
@@ -62,7 +73,7 @@ app.use(express.static(PUBLIC_DIR));
 const server = http.createServer(app);
 
 // --- WebSocket chat ---
-const wss = new WebSocketServer({ server, path: "/ws" });
+const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 16 * 1024 });
 
 // In-memory message history per room (prototype)
 const history = new Map(); // room -> [{user,text,ts,room}]
@@ -87,15 +98,22 @@ function broadcast(obj, room=null){
 wss.on("connection", (ws)=>{
   ws._room = null;
   ws._user = "Guest";
+  ws._sent = []; // timestamps of recent messages, for rate limiting
 
   ws.on("message", (buf)=>{
     let msg;
     try{ msg = JSON.parse(buf.toString("utf-8")); }
     catch(e){ return; }
+    if(!msg || typeof msg !== "object") return;
 
     if(msg.type === "join"){
-      ws._room = String(msg.room || "general");
-      ws._user = String(msg.user || "Guest");
+      const room = cleanRoom(msg.room || "general");
+      if(!room){
+        ws.send(JSON.stringify({type:"error", error:"Invalid room name"}));
+        return;
+      }
+      ws._room = room;
+      ws._user = cleanUser(msg.user);
       const arr = history.get(ws._room) || [];
       ws.send(JSON.stringify({type:"history", room: ws._room, messages: arr}));
       // also send live status if in live room
@@ -106,16 +124,23 @@ wss.on("connection", (ws)=>{
     }
 
     if(msg.type === "message"){
-      const room = String(msg.room || ws._room || "general");
+      // Messages go only to the room this socket joined, under the name it joined with.
+      if(!ws._room) return;
+      const text = cleanText(msg.text);
+      if(text === null) return;
+      if(!allowMessage(ws._sent)){
+        ws.send(JSON.stringify({type:"error", error:"You are sending messages too quickly"}));
+        return;
+      }
       const out = {
         type:"message",
-        room,
-        user: String(msg.user || ws._user || "Guest"),
-        text: String(msg.text || ""),
+        room: ws._room,
+        user: ws._user,
+        text,
         ts: Date.now()
       };
-      pushHistory(room, out);
-      broadcast(out, room);
+      pushHistory(ws._room, out);
+      broadcast(out, ws._room);
       return;
     }
   });
